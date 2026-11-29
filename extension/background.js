@@ -347,8 +347,18 @@ function dbTemizle(cb) {
   });
 }
 
-function tamSync(cb) {
+// v17.19: GitHub deposu dolmasın — en fazla 2 saatte bir yükle, sadece değişen parçaları gönder
+var GH_YUKLEME_ARALIK = 2 * 60 * 60 * 1000;
+function _hash(str){ var h=2166136261; for(var i=0;i<str.length;i++){ h^=str.charCodeAt(i); h=Math.imul(h,16777619); } return (h>>>0).toString(16)+':'+str.length; }
+function tamSync(cb, zorla) {
   if (_tamSyncCalisiyor) { if(cb) cb(); return; }
+  if (!zorla) {
+    chrome.storage.local.get(['gh_son_tam'], function(r){
+      if (r && r.gh_son_tam && Date.now() - r.gh_son_tam < GH_YUKLEME_ARALIK) { if(cb) cb(); return; }
+      tamSync(cb, true);
+    });
+    return;
+  }
   _tamSyncCalisiyor = true;
   console.log('[ARAÇRADAR] GitHub sync başladı...');
   chrome.storage.local.get(['gh_token'], function(rt){ if(rt && rt.gh_token) GH_TOKEN = rt.gh_token;
@@ -379,7 +389,7 @@ function tamSync(cb) {
         yil:il.yil||0, km:il.km||'', yakit:il.yakit||'', vites:il.vites||'',
         sehir:il.sehir||'', etiket:il.etiket||'', kaynak:il.kaynak||'',
         kasa:il.kasa||'', fiyat:sonFiyat, gecmis:temiz,
-        guncelleme:new Date().toISOString()
+        guncelleme:il.guncelleme||''
       };
     });
 
@@ -397,7 +407,10 @@ function tamSync(cb) {
     };
 
     var tamamlanan = 0;
-    var hata = 0;
+    var hata = 0, atlanan = 0;
+    chrome.storage.local.get(['gh_parca_hash'], function(hr){
+    var eskiHash = (hr && hr.gh_parca_hash) || {};
+    var yeniHash = {};
 
     function parcaYukle(idx) {
       if (idx >= parcalar.length) {
@@ -405,8 +418,9 @@ function tamSync(cb) {
         ghGetSha('data/meta.json', function(sha) {
           ghPut('data/meta.json', JSON.stringify(meta), 'AraçRadar meta güncellendi', sha, function(ok) {
             _tamSyncCalisiyor = false;
+            try{ chrome.storage.local.set({gh_parca_hash: yeniHash}); if(ok && hata===0) chrome.storage.local.set({gh_son_tam: Date.now()}); }catch(e){}
             ghSonucKaydet({ok:!!ok && hata===0, zaman:Date.now(), toplam:ilanlar.length, parca:parcalar.length, hata:hata + (ok?0:1),
-              mesaj: (ok && hata===0) ? (ilanlar.length+' ilan yüklendi') : ((hata + (ok?0:1))+' parça yüklenemedi (anahtarı kontrol edin)')});
+              mesaj: (ok && hata===0) ? (ilanlar.length+' ilan yüklendi ('+(parcalar.length-atlanan)+' parça değişti)') : ((hata + (ok?0:1))+' parça yüklenemedi (anahtarı kontrol edin)')});
             console.log('[ARAÇRADAR] GitHub sync tamamlandı: '+ilanlar.length+' ilan, '+hata+' hata');
             if(cb) cb();
           });
@@ -415,14 +429,17 @@ function tamSync(cb) {
       }
       var path = 'data/ilanlar_'+idx+'.json';
       var icerik = JSON.stringify(parcalar[idx]);
+      var hs = _hash(icerik);
+      if (eskiHash[idx] === hs) { yeniHash[idx] = hs; atlanan++; setTimeout(function(){ parcaYukle(idx+1); }, 0); return; }
       ghGetSha(path, function(sha) {
         ghPut(path, icerik, 'AraçRadar veri parça '+idx, sha, function(ok) {
-          if(ok) tamamlanan++; else hata++;
+          if(ok){ tamamlanan++; yeniHash[idx] = hs; } else hata++;
           setTimeout(function(){ parcaYukle(idx+1); }, 500);
         });
       });
     }
     parcaYukle(0);
+    });
   });
   });
   });
@@ -1681,7 +1698,7 @@ if(msg.action==='veriAlMeta'){
   }
   if(msg.action==='veriyukle'){dbYaz(msg.veri||[],function(){sendResponse({ok:true});});return true;}
   if(msg.action==='veriTemizle'){dbYaz([],function(){sendResponse({ok:true});});return true;}
-  if(msg.action==='tamSync'){tamSync(function(){sendResponse({ok:true});});return true;}
+  if(msg.action==='tamSync'){tamSync(function(){sendResponse({ok:true});}, true);return true;}
   if(msg.action==='listeyiGetir'){dbOku(function(veri){sendResponse({ok:true,veri:veri});});return true;}
 
   if(msg.action==='karsilastirmaAra'){
@@ -1919,6 +1936,8 @@ chrome.runtime.onMessage.addListener(function(msg, sender, sendResponse){
 // ── v17.14: Otomatik güncelleme — eklenti klasöründeki dosyalar yenilenince kendini yeniden yükler ──
 // (Paketlenmemiş eklentide manifest.json diskten okunur; sürüm değiştiyse ve tarama yoksa reload.)
 try{ chrome.alarms.create('surumKontrol',{periodInMinutes:5}); }catch(e){}
+try{ chrome.alarms.create('ghPeriyodik',{periodInMinutes:125}); }catch(e){}
+chrome.alarms.onAlarm.addListener(function(a){ if(a && a.name==='ghPeriyodik' && !(typeof tarama!=='undefined' && tarama.aktif)) tamSync(function(){}); });
 chrome.alarms.onAlarm.addListener(function(a){
   if(!a || a.name!=='ghDevam') return;
   chrome.storage.local.get(['gh_cekme_devam'],function(r){
