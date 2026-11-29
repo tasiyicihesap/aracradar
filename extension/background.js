@@ -94,48 +94,149 @@ var _tamSyncCalisiyor = false;
 // GitHub yazma için token — panel Ayarlar sekmesinden kaydedilir
 var GH_TOKEN = '';
 chrome.storage.local.get(['gh_token'], function(r){ if(r.gh_token) GH_TOKEN = r.gh_token; });
+// v17.9: token panelden değişince hemen kullan
+chrome.storage.onChanged.addListener(function(ch, alan){ if(alan==='local' && ch.gh_token){ GH_TOKEN = ch.gh_token.newValue || ''; } });
+function ghSonucKaydet(o){ try{ chrome.storage.local.set({gh_son_sync:o}); }catch(e){} }
+// ── v17.10: Tarama sekmeleri ayrı, simge durumundaki bir pencerede açılır ─────────
+// Servis çalışanı yeniden başlasa da sekme kimlikleri chrome.storage.session'da
+// kalır; böylece aynı tarama için her seferinde yeni sekme açılmaz.
+function _tsOku(cb){ try{ chrome.storage.session.get(['ar_tarama_pencere','ar_tarama_sekme'],function(r){ cb((r&&r.ar_tarama_pencere)||null,(r&&r.ar_tarama_sekme)||{}); }); }catch(e){ cb(null,{}); } }
+function _tsYaz(o){ try{ chrome.storage.session.set(o); }catch(e){} }
+function taramaSekmesi(key, url, cb){
+  url = url || 'about:blank';
+  _tsOku(function(pid, harita){
+    function yeniSekme(){
+      function pencereyeAc(winId){
+        chrome.tabs.create({windowId:winId,url:url,active:false},function(tab){
+          if(chrome.runtime.lastError||!tab){ cb(null); return; }
+          harita[key]=tab.id; _tsYaz({ar_tarama_sekme:harita}); cb(tab);
+        });
+      }
+      function pencereOlustur(){
+        chrome.windows.create({url:url,state:'minimized',focused:false},function(w){
+          if(chrome.runtime.lastError||!w||!w.tabs||!w.tabs.length){
+            // pencere açılamazsa eski yöntem: arka planda sekme
+            chrome.tabs.create({url:url,active:false},function(tab){
+              if(chrome.runtime.lastError||!tab){ cb(null); return; }
+              harita[key]=tab.id; _tsYaz({ar_tarama_sekme:harita}); cb(tab);
+            });
+            return;
+          }
+          harita[key]=w.tabs[0].id; _tsYaz({ar_tarama_pencere:w.id, ar_tarama_sekme:harita}); cb(w.tabs[0]);
+        });
+      }
+      if(pid){ chrome.windows.get(pid,function(w){ if(chrome.runtime.lastError||!w) pencereOlustur(); else pencereyeAc(pid); }); }
+      else pencereOlustur();
+    }
+    var eski = harita[key];
+    if(eski){
+      chrome.tabs.get(eski,function(t){
+        if(chrome.runtime.lastError||!t){ delete harita[key]; yeniSekme(); }
+        else { if(url!=='about:blank'){ chrome.tabs.update(t.id,{url:url},function(){ cb(t); }); } else cb(t); }
+      });
+    } else yeniSekme();
+  });
+}
+function taramaSekmesiKapat(key, tabId){
+  _tsOku(function(pid, harita){
+    var id = tabId || harita[key];
+    if(key && harita[key]){ delete harita[key]; _tsYaz({ar_tarama_sekme:harita}); }
+    if(id){ try{ chrome.tabs.remove(id,function(){ void chrome.runtime.lastError; }); }catch(e){} }
+  });
+}
+
 var GH_REPO  = 'tasiyicihesap/aracradar';
 var GH_API   = 'https://api.github.com';
 
 // ── GitHub'dan veri çek ve DB'ye yaz ────────────────────────────────────────
+var _ghCekiliyor=false;
 function ghdenYukle(cb) {
-  console.log('[ARAÇRADAR] GitHub\'dan veri çekiliyor...');
-  fetch('https://raw.githubusercontent.com/' + GH_REPO + '/main/data/meta.json?t=' + Date.now())
-    .then(function(r){ return r.json(); })
-    .then(function(meta) {
-      var parcalar = meta.parcalar || [];
-      if (!parcalar.length) { if(cb) cb(0); return; }
-      var tumIlanlar = [];
-      var tamamlanan = 0;
-      parcalar.forEach(function(yol) {
-        var fname = yol.split('/').pop();
-        fetch('https://raw.githubusercontent.com/' + GH_REPO + '/main/data/' + fname + '?t=' + Date.now())
-          .then(function(r){ return r.json(); })
-          .then(function(parca) {
-            tumIlanlar = tumIlanlar.concat(parca);
-            tamamlanan++;
-            if (tamamlanan === parcalar.length) {
-              // DB'ye yaz
-              dbEkle(tumIlanlar, '', function(r) {
-                console.log('[ARAÇRADAR] GitHub\'dan yüklendi:', r.yeni, 'yeni');
-                if(cb) cb(r.yeni);
-              });
-            }
-          })
-          .catch(function() {
-            tamamlanan++;
-            if (tamamlanan === parcalar.length && cb) cb(0);
-          });
-      });
-    })
-    .catch(function(e) {
-      console.warn('[ARAÇRADAR] GitHub\'dan çekme hatası:', e.message);
-      if(cb) cb(0);
+  if (_ghCekiliyor) { if(cb) cb(0); return; }
+  _ghCekiliyor=true;
+  // v17.17: çekme sürerken Chrome arka planı kapatmasın (her 20 sn'de bir uyanık tut)
+  try{ if(!self._ghCanli) self._ghCanli=setInterval(function(){ if(!_ghCekiliyor){ clearInterval(self._ghCanli); self._ghCanli=null; return; } try{ chrome.runtime.getPlatformInfo(function(){}); }catch(e){} },20000); }catch(e){}
+  try{ chrome.alarms.create('ghDevam',{periodInMinutes:1}); }catch(e){}
+  // v17.13: Parçaları sırayla indirir, hata olursa 3 kez dener ve her parçayı mevcut
+  // ilanlarla BİRLEŞTİRİR (hiçbir şeyi silmez). Durum panelde görünür.
+  console.log('[ARAÇRADAR] GitHub\'dan veri çekiliyor (birleştirme)...');
+  function durum(o){ try{ chrome.storage.local.set({gh_son_cekme:o}); }catch(e){} }
+  function getir(url, deneme, ok, hata){
+    fetch(url + (url.indexOf('?')<0?'?':'&') + 't=' + Date.now())
+      .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+      .then(ok)
+      .catch(function(e){ if(deneme<3){ setTimeout(function(){ getir(url, deneme+1, ok, hata); }, 2000*deneme); } else hata(e); });
+  }
+  var RAW='https://raw.githubusercontent.com/' + GH_REPO + '/main/';
+  durum({ok:null,zaman:Date.now(),mesaj:'GitHub\'dan alınıyor...'});
+  getir(RAW+'data/meta.json', 1, function(meta){
+    var parcalar = (meta && meta.parcalar) || [];
+    if (!parcalar.length) { _ghCekiliyor=false; durum({ok:false,zaman:Date.now(),mesaj:'GitHub\'da veri yok'}); if(cb) cb(0); return; }
+    var toplamYeni=0, hatali=0, idx=0, anahtar=String(meta.guncelleme||meta.toplam||'');
+    function devamKaydet(bitti){ try{ if(bitti) chrome.storage.local.remove('gh_cekme_devam'); else chrome.storage.local.set({gh_cekme_devam:{anahtar:anahtar,idx:idx,zaman:Date.now()}}); }catch(e){} }
+    function sonraki(){
+      if (idx < parcalar.length) devamKaydet(false);
+      if (idx >= parcalar.length) {
+        devamKaydet(true); _ghCekiliyor=false;
+        durum({ok:hatali===0,zaman:Date.now(),mesaj:(hatali?hatali+' parça alınamadı, ':'')+'GitHub\'dan '+toplamYeni+' yeni ilan eklendi ('+(meta.toplam||'?')+' ilanlık veri)'});
+        console.log('[ARAÇRADAR] GitHub\'dan birleştirme bitti:', toplamYeni, 'yeni,', hatali, 'hatalı parça');
+        if(cb) cb(toplamYeni); return;
+      }
+      var fname = parcalar[idx].split('/').pop(); var no = idx+1;
+      durum({ok:null,zaman:Date.now(),mesaj:'GitHub\'dan alınıyor: parça '+no+'/'+parcalar.length+' ('+toplamYeni+' yeni)'});
+      getir(RAW+'data/'+fname, 1, function(parca){
+        ghParcaBirlestir(Array.isArray(parca)?parca:[], function(y){ toplamYeni+=y; idx++; setTimeout(sonraki, 300); });
+      }, function(){ hatali++; idx++; setTimeout(sonraki, 300); });
+    }
+    // v17.16: yarıda kaldıysa kaldığı parçadan devam et
+    chrome.storage.local.get(['gh_cekme_devam'],function(r){
+      var d=r&&r.gh_cekme_devam; if(d && d.anahtar===anahtar && d.idx>0 && d.idx<parcalar.length) idx=d.idx;
+      sonraki();
     });
+  }, function(e){
+    _ghCekiliyor=false;
+    console.warn('[ARAÇRADAR] GitHub\'dan çekme hatası:', e && e.message);
+    durum({ok:false,zaman:Date.now(),mesaj:'GitHub\'a ulaşılamadı'}); if(cb) cb(0);
+  });
+}
+
+// v17.13: GitHub parçasını yerel veriyle birleştir — mevcut ilanı silmez, fiyat geçmişini birleştirir
+function _gTs(t){ var n = typeof t==='number' ? t : new Date(t).getTime(); return isNaN(n)?0:n; }
+function ghParcaBirlestir(parca, cb){
+  if(!parca.length){ cb(0); return; }
+  dbAc(function(db){
+    if(!db){ cb(0); return; }
+    var tx=db.transaction('ilanlar','readwrite'), st=tx.objectStore('ilanlar'), yeni=0;
+    parca.forEach(function(il){
+      if(!il || !il.url) return;
+      var g=st.get(il.url);
+      g.onsuccess=function(e){
+        var m=e.target.result;
+        var gg=(il.gecmis&&il.gecmis.length)?il.gecmis:(il.fiyat?[{fiyat:il.fiyat,tarih:il.guncelleme||Date.now()}]:[]);
+        if(!m){
+          var rec={}; for(var k in il){ if(k!=='guncelleme' || true) rec[k]=il[k]; }
+          rec.gecmis=gg.slice(-5);
+          if(!rec.id) rec.id=Date.now()+'_'+Math.random().toString(36).substr(2,6);
+          if(!rec.ilkEkleme) rec.ilkEkleme=(gg.length?_gTs(gg[0].tarih):0)||Date.now();
+          if(!rec.gecmis.length) return;
+          st.put(rec); yeni++;
+        } else {
+          var hepsi=(m.gecmis||[]).concat(gg), gor={}, bir=[];
+          hepsi.forEach(function(x){ var key=_gTs(x.tarih)+'|'+x.fiyat; if(!gor[key]){ gor[key]=1; bir.push(x); } });
+          bir.sort(function(a,b){ return _gTs(a.tarih)-_gTs(b.tarih); });
+          m.gecmis=bir.slice(-5);
+          ['ad','marka','seri','model','yil','km','yakit','vites','sehir','etiket','kasa','kaynak'].forEach(function(f){ if(!m[f] && il[f]) m[f]=il[f]; });
+          st.put(m);
+        }
+      };
+    });
+    tx.oncomplete=function(){ cb(yeni); };
+    tx.onerror=function(){ cb(yeni); };
+    tx.onabort=function(){ cb(yeni); };
+  });
 }
 
 // firebaseCek → ghdenYukle alias (eski kod uyumluluğu)
-function firebaseCek(cb) { ghdenYukle(cb); }
+function firebaseCek(cb) { ghdenYukle(function(n){ if(cb) cb({ok:true, yeni:n, toplam:n}); }); }
 
 // ── GitHub'a ayarları otomatik yükle ─────────────────────────────────────
 
@@ -250,9 +351,20 @@ function tamSync(cb) {
   if (_tamSyncCalisiyor) { if(cb) cb(); return; }
   _tamSyncCalisiyor = true;
   console.log('[ARAÇRADAR] GitHub sync başladı...');
+  chrome.storage.local.get(['gh_token'], function(rt){ if(rt && rt.gh_token) GH_TOKEN = rt.gh_token;
+  if (!GH_TOKEN) { _tamSyncCalisiyor=false; ghSonucKaydet({ok:false,zaman:Date.now(),mesaj:'GitHub anahtarı girilmemiş'}); if(cb) cb(); return; }
+  ghSonucKaydet({ok:null,zaman:Date.now(),mesaj:'Yükleniyor...'});
 
+  fetch('https://raw.githubusercontent.com/' + GH_REPO + '/main/data/meta.json?t=' + Date.now()).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; }).then(function(uzak){
   dbOku(function(veri) {
     if (!veri || !veri.length) { _tamSyncCalisiyor=false; if(cb) cb(); return; }
+    // v17.16: GitHub'daki veriden belirgin şekilde az ilan varsa ÜZERİNE YAZMA — önce GitHub'dan çek
+    var uzakToplam = uzak && uzak.toplam ? uzak.toplam : 0;
+    if (uzakToplam && veri.length < uzakToplam - 500) {
+      _tamSyncCalisiyor=false;
+      ghSonucKaydet({ok:false,zaman:Date.now(),mesaj:'Yükleme durduruldu: bu bilgisayarda '+veri.length+' ilan var, GitHub\'da '+uzakToplam+'. Önce GitHub\'dan veriler çekiliyor.'});
+      ghdenYukle(function(){}); if(cb) cb(); return;
+    }
 
     var ilanlar = veri.map(function(il) {
       var gecmis = (il.gecmis||[]).slice(-5);
@@ -293,6 +405,8 @@ function tamSync(cb) {
         ghGetSha('data/meta.json', function(sha) {
           ghPut('data/meta.json', JSON.stringify(meta), 'AraçRadar meta güncellendi', sha, function(ok) {
             _tamSyncCalisiyor = false;
+            ghSonucKaydet({ok:!!ok && hata===0, zaman:Date.now(), toplam:ilanlar.length, parca:parcalar.length, hata:hata + (ok?0:1),
+              mesaj: (ok && hata===0) ? (ilanlar.length+' ilan yüklendi') : ((hata + (ok?0:1))+' parça yüklenemedi (anahtarı kontrol edin)')});
             console.log('[ARAÇRADAR] GitHub sync tamamlandı: '+ilanlar.length+' ilan, '+hata+' hata');
             if(cb) cb();
           });
@@ -310,6 +424,8 @@ function tamSync(cb) {
     }
     parcaYukle(0);
   });
+  });
+  });
 }
 
 function firebaseSync(il, cb) {
@@ -317,51 +433,7 @@ function firebaseSync(il, cb) {
   if(cb) cb();
 }
 
-function firebaseCek(cb) {
-  // GitHub'dan tüm ilanları çek ve IndexedDB'ye kaydet
-  var GH_RAW = 'https://raw.githubusercontent.com/tasiyicihesap/aracradar/main';
-  
-  fetch(GH_RAW + '/data/meta.json?t=' + Date.now())
-    .then(function(r) { return r.json(); })
-    .then(function(meta) {
-      var parcalar = meta.parcalar || [];
-      var tumIlanlar = [];
-      var tamamlanan = 0;
-
-      if (!parcalar.length) { if(cb) cb([]); return; }
-
-      parcalar.forEach(function(parcaYol) {
-        var dosyaAdi = parcaYol.replace('data/', '');
-        fetch(GH_RAW + '/data/' + dosyaAdi + '?t=' + Date.now())
-          .then(function(r) { return r.json(); })
-          .then(function(parca) {
-            tumIlanlar = tumIlanlar.concat(parca);
-            tamamlanan++;
-            if (tamamlanan === parcalar.length) {
-              // IndexedDB'ye kaydet
-              dbYaz(tumIlanlar, function() {
-                var toplam = tumIlanlar.length;
-                console.log('[ARAÇRADAR] GitHub\'dan ' + toplam + ' ilan alındı');
-                if (cb) cb({ok: true, yeni: toplam, toplam: toplam});
-              });
-            }
-          })
-          .catch(function(e) {
-            tamamlanan++;
-            console.warn('[ARAÇRADAR] Parça yüklenemedi:', parcaYol, e.message);
-            if (tamamlanan === parcalar.length) {
-              dbYaz(tumIlanlar, function() {
-                if (cb) cb({ok: true, yeni: tumIlanlar.length, toplam: tumIlanlar.length});
-              });
-            }
-          });
-      });
-    })
-    .catch(function(e) {
-      console.error('[ARAÇRADAR] GitHub meta yüklenemedi:', e.message);
-      if (cb) cb({ok: false, yeni: 0});
-    });
-}
+// v17.13: Eski 'önce sil sonra yaz' firebaseCek kaldırıldı — yukarıdaki birleştiren sürüm kullanılır.
 
 // Chrome/Edge cross-browser uyumluluk
 if (typeof globalThis.chrome === 'undefined' && typeof browser !== 'undefined') {
@@ -807,8 +879,8 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
     tarama.siteSayac[siteKey]={sayfa:0,eklenen:0,guncellenen:0,toplamSayfa:1,bitti:false,aralik:aralik,site:site,url:baseUrl};
     console.log('[ARAÇRADAR] Başladı: letgo (tek sekme modu)');
     var letgoUrl = baseUrl.replace(/[?&]page=\d+/,'');
-    chrome.tabs.create({url:letgoUrl,active:false},function(tab){
-      if(chrome.runtime.lastError||!tab){tamamCb&&tamamCb();return;}
+    taramaSekmesi('lg_tek_'+siteKey,letgoUrl,function(tab){
+      if(!tab){tamamCb&&tamamCb();return;}
       var letgoTabId = tab.id;
       // Sayfa yüklensin bekle
       var letgoYuklendi = false;
@@ -930,24 +1002,11 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
           setTimeout(oku,3000);
         });
       }
-      if(self[_lgTabKey]){
-        chrome.tabs.get(self[_lgTabKey],function(t){
-          if(chrome.runtime.lastError||!t){
-            self[_lgTabKey]=null;
-            chrome.tabs.create({url:'about:blank',active:false,pinned:true},function(tab){
-              if(!tab){humanBekle(guncelAralik,sonraki);return;}
-              self[_lgTabKey]=tab.id;
-              _lgSayfaTara(tab.id);
-            });
-          } else { _lgSayfaTara(self[_lgTabKey]); }
-        });
-      } else {
-        chrome.tabs.create({url:'about:blank',active:false,pinned:true},function(tab){
-          if(!tab){humanBekle(guncelAralik,sonraki);return;}
-          self[_lgTabKey]=tab.id;
-          _lgSayfaTara(tab.id);
-        });
-      }
+      taramaSekmesi(_lgTabKey,'about:blank',function(tab){
+        if(!tab){humanBekle(guncelAralik,sonraki);return;}
+        self[_lgTabKey]=tab.id;
+        _lgSayfaTara(tab.id);
+      });
       return;
     }
 
@@ -985,26 +1044,11 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
         });
       }
       // Mevcut açık SHB sekmesi varsa kullan, yoksa yeni aç
-      if(self[_sbTabKey]){
-        chrome.tabs.get(self[_sbTabKey],function(t){
-          if(chrome.runtime.lastError||!t){
-            self[_sbTabKey]=null;
-            chrome.tabs.create({url:'about:blank',active:false,pinned:true},function(tab){
-              if(chrome.runtime.lastError||!tab){humanBekle(guncelAralik,sonraki);return;}
-              self[_sbTabKey]=tab.id;
-              setTimeout(function(){_sbSayfaTara(tab.id);},1000);
-            });
-          } else {
-            _sbSayfaTara(self[_sbTabKey]);
-          }
-        });
-      } else {
-        chrome.tabs.create({url:'about:blank',active:false,pinned:true},function(tab){
-          if(chrome.runtime.lastError||!tab){humanBekle(guncelAralik,sonraki);return;}
-          self[_sbTabKey]=tab.id;
-          setTimeout(function(){_sbSayfaTara(tab.id);},1000);
-        });
-      }
+      taramaSekmesi(_sbTabKey,'about:blank',function(tab){
+        if(!tab){humanBekle(guncelAralik,sonraki);return;}
+        self[_sbTabKey]=tab.id;
+        setTimeout(function(){_sbSayfaTara(tab.id);},1000);
+      });
       return;
     }
 
@@ -1176,7 +1220,7 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
     taramaDurumYaz(neden==='Durduruldu'?'durduruldu':neden==='Hata'?'hata':'bitti');
     // Tek sekme varsa kapat
     var _tKey = site==='sahibinden' ? _sbTabKey : site==='letgo' ? _lgTabKey : null;
-    if(_tKey && self[_tKey]){try{chrome.tabs.remove(self[_tKey]);}catch(e){}self[_tKey]=null;}
+    if(_tKey){ taramaSekmesiKapat(_tKey, self[_tKey]); self[_tKey]=null; }
     // Tarama bitince hemen GitHub'a yükle
     setTimeout(function(){
       console.log('[ARAÇRADAR] Tarama bitti, GitHub\'a yükleniyor...');
@@ -1514,7 +1558,17 @@ if(msg.action==='durumAl'){
     });
     return true;
   }
-if(msg.action==='veriAl'){
+if(msg.action==='veriAlMeta'){
+    // v17.18: panel ilanları doğrudan IndexedDB'den okur; burada sadece ayarlar/durum döner
+    chrome.storage.local.get([AYAR_KEY,BLD_KEY,OTARAMA_KEY],function(r){
+      var ay={};try{if(r[AYAR_KEY])ay=JSON.parse(r[AYAR_KEY]);}catch(e){}
+      var bld=[];try{if(r[BLD_KEY])bld=JSON.parse(r[BLD_KEY]);}catch(e){}
+      var ot={};try{if(r[OTARAMA_KEY])ot=JSON.parse(r[OTARAMA_KEY]);}catch(e){}
+      sendResponse({ayarlar:ay,tarama:tarama,bildirimSayisi:bld.filter(function(b){return !b.okundu;}).length,otarama:ot});
+    });
+    return true;
+  }
+  if(msg.action==='veriAl'){
     chrome.storage.local.get([AYAR_KEY,BLD_KEY,OTARAMA_KEY],function(r){
       dbOku(function(veri){
         var ay={};try{if(r[AYAR_KEY])ay=JSON.parse(r[AYAR_KEY]);}catch(e){}
@@ -1860,4 +1914,34 @@ chrome.runtime.onMessage.addListener(function(msg, sender, sendResponse){
     }, idx * 3000);
   });
   return true; // async
+});
+
+// ── v17.14: Otomatik güncelleme — eklenti klasöründeki dosyalar yenilenince kendini yeniden yükler ──
+// (Paketlenmemiş eklentide manifest.json diskten okunur; sürüm değiştiyse ve tarama yoksa reload.)
+try{ chrome.alarms.create('surumKontrol',{periodInMinutes:5}); }catch(e){}
+chrome.alarms.onAlarm.addListener(function(a){
+  if(!a || a.name!=='ghDevam') return;
+  chrome.storage.local.get(['gh_cekme_devam'],function(r){
+    var d=r&&r.gh_cekme_devam;
+    if(!d){ try{ chrome.alarms.clear('ghDevam'); }catch(e){} return; }
+    if(!_ghCekiliyor && Date.now()-(d.zaman||0) > 45000){ console.log('[ARAÇRADAR] GitHub çekme parça '+(d.idx+1)+'\'den sürdürülüyor'); ghdenYukle(function(){}); }
+  });
+});
+chrome.alarms.onAlarm.addListener(function(a){
+  if(!a || a.name!=='surumKontrol') return;
+  // v17.16: GitHub'dan çekme yarıda kaldıysa (servis kapandıysa) kaldığı yerden sürdür
+  chrome.storage.local.get(['gh_cekme_devam'],function(r){
+    var d=r&&r.gh_cekme_devam;
+    if(d && !_ghCekiliyor && Date.now()-(d.zaman||0) > 90000){ console.log('[ARAÇRADAR] GitHub çekme parça '+(d.idx+1)+'\'den sürdürülüyor'); ghdenYukle(function(){}); }
+  });
+  fetch(chrome.runtime.getURL('manifest.json')+'?t='+Date.now(),{cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(m){
+      var su=chrome.runtime.getManifest().version;
+      if(m && m.version && m.version!==su){
+        if(typeof tarama!=='undefined' && tarama.aktif){ console.log('[ARAÇRADAR] Yeni sürüm var ('+m.version+'), tarama bitince yüklenecek'); return; }
+        console.log('[ARAÇRADAR] Yeni sürüm bulundu: '+su+' → '+m.version+', yeniden yükleniyor');
+        chrome.runtime.reload();
+      }
+    }).catch(function(){});
 });

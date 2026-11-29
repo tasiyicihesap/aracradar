@@ -156,7 +156,19 @@ document.getElementById('btn-dur').addEventListener('click', function() {
 });
 
 document.getElementById('btn-panel').addEventListener('click', function() {
-  chrome.tabs.create({ url: chrome.runtime.getURL('panel.html') });
+  // v17.11: panel zaten açıksa yenisini açma, açık olana geç
+  var pUrl = chrome.runtime.getURL('panel.html');
+  chrome.tabs.query({}, function(tabs) {
+    var acik = (tabs || []).filter(function(t){ return t.url && t.url.indexOf(pUrl) === 0; });
+    if (acik.length) {
+      chrome.tabs.update(acik[0].id, { active: true });
+      chrome.windows.update(acik[0].windowId, { focused: true });
+      // fazladan açık kalmış panel sekmelerini kapat
+      acik.slice(1).forEach(function(t){ try{ chrome.tabs.remove(t.id); }catch(e){} });
+    } else {
+      chrome.tabs.create({ url: pUrl });
+    }
+  });
 });
 
 // Son aralik değerini hatırla
@@ -183,3 +195,6 @@ if (sesToggle) {
 
 guncelle();
 setInterval(guncelle, 3000);
+
+// v17.14: sürüm
+try{ var _sv=document.getElementById('ar-surum'); if(_sv) _sv.textContent='v'+chrome.runtime.getManifest().version; }catch(e){}

@@ -20,7 +20,7 @@
 .pr-btn:hover{background:rgba(24,95,165,0.25)}
 .pr-kutu{background:var(--yuz);border:1px solid var(--brd2);border-radius:8px;padding:12px 14px;margin:6px 0 4px;font-size:12px}
 </style>
-<title>ARAÇRADAR — Araç Fiyat Takip</title>
+<title>ARAÇRADAR v17.18 — Araç Fiyat Takip</title>
 <style>
 :root{--bg:#0d1117;--yuz:#161b22;--brd:rgba(255,255,255,0.08);--brd2:rgba(255,255,255,0.15);--txt:#e8e8e8;--mut:#8a8f9a;--hin:#555;--blu:#1f6feb;--blul:rgba(24,95,165,0.25);--blud:#58a6ff;--grn:#3B6D11;--grnl:rgba(59,109,17,0.25);--red:#A32D2D;--redl:rgba(163,45,45,0.25);}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -658,6 +658,18 @@ button.kirmizi:hover{background:var(--redl)}
   </div>
 
   <div class="ana-icerik" id="icerik-ayarlar">
+<div id="gh-kart" style="background:var(--yuz);border:1px solid var(--brd);border-radius:12px;padding:16px;margin-bottom:16px">
+  <div style="font-size:13px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px"><span>🐙</span> GitHub Bağlantısı (otomatik yükleme)</div>
+  <div style="font-size:11px;color:var(--mut);margin-bottom:10px">İlanların GitHub'a otomatik yüklenmesi için tasiyicihesap1980 GitHub anahtarı (aracradar deposu, Contents: Read and write). Anahtar yalnızca bu tarayıcıda saklanır.</div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap">
+    <input id="gh-token-inp" type="password" autocomplete="off" placeholder="github_pat_... veya ghp_..." style="flex:1;min-width:220px">
+    <button id="gh-token-kaydet" class="mavi" style="padding:6px 12px;white-space:nowrap">Kaydet ve dene</button>
+    <button id="gh-yukle-simdi" style="padding:6px 12px;white-space:nowrap">⬆ Şimdi yükle</button>
+  </div>
+  <div id="gh-token-durum" style="margin-top:8px;font-size:12px;color:var(--mut);min-height:18px"></div>
+  <div id="gh-son-sync" style="margin-top:2px;font-size:12px;color:var(--mut);min-height:18px"></div>
+  <div id="gh-son-cekme" style="margin-top:2px;font-size:12px;color:var(--mut);min-height:18px"></div>
+</div>
 <div style="background:var(--yuz);border:1px solid var(--brd);border-radius:12px;padding:16px;margin-bottom:16px">
   <div style="font-size:13px;font-weight:700;margin-bottom:12px;display:flex;align-items:center;gap:8px">
     <span>🗑</span> İlan Yönetimi
@@ -1084,7 +1096,9 @@ button.kirmizi:hover{background:var(--redl)}
   <span>&#x1F4C9;</span><span id="kose-sayi">0 bildirim</span>
 </div>
 
+<script src="veri_hizli.js"></script>
 <script src="panel.js"></script>
+<script src="gh_ayar.js"></script>
 
 <!-- Şehir Seçim Paneli -->
 <div id="sehir-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;align-items:center;justify-content:center">
