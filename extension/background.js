@@ -107,6 +107,27 @@ function _tsYaz(o){ try{ chrome.storage.local.set(o); }catch(e){} }
 try{ chrome.runtime.onStartup.addListener(function(){ try{ chrome.storage.local.remove(['ar_tarama_pencere','ar_tarama_sekme']); }catch(e){} }); }catch(e){}
 // Sekme temizleyici: tarama penceresinde kayıtlı olmayan (unutulmuş) ilan sitesi sekmelerini kapatır
 var _TARAMA_URL = /^(about:blank|chrome:\/\/newtab|https?:\/\/([a-z0-9-]+\.)?(sahibinden\.com|arabam\.com|letgo\.com))/i;
+// v17.22: eski sürümlerden kalan, kaydı kaybolmuş tarama pencerelerini BİR KEZ kapat
+// (8+ sekmeli, tamamı sahibinden/arabam/letgo olan, şu anki tarama penceresi olmayan pencere)
+function eskiPencereleriKapat(){
+  chrome.storage.local.get(['ar_eski_pencere_v1722','ar_tarama_pencere','ar_tarama_sekme'],function(r){
+    if(r && r.ar_eski_pencere_v1722) return;
+    chrome.storage.local.set({ar_eski_pencere_v1722:Date.now()});
+    var pid=(r&&r.ar_tarama_pencere)||null, h=(r&&r.ar_tarama_sekme)||{}, tut={};
+    Object.keys(h).forEach(function(k){ tut[h[k]]=1; });
+    chrome.windows.getAll({populate:true, windowTypes:['normal']},function(ws){
+      if(chrome.runtime.lastError||!ws) return;
+      ws.forEach(function(w){
+        var t=w.tabs||[];
+        if(w.id===pid || t.length<8) return;
+        if(!t.every(function(x){ return _TARAMA_URL.test(x.pendingUrl||x.url||'') && !x.pinned && !tut[x.id]; })) return;
+        console.log('[ARAÇRADAR] Eski tarama penceresi kapatıldı: '+t.length+' sekme');
+        chrome.windows.remove(w.id,function(){ void chrome.runtime.lastError; });
+      });
+    });
+  });
+}
+setTimeout(eskiPencereleriKapat, 8000);
 function sekmeTemizle(){
   _tsOku(function(pid, harita){
     if(!pid) return;
