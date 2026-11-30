@@ -100,8 +100,35 @@ function ghSonucKaydet(o){ try{ chrome.storage.local.set({gh_son_sync:o}); }catc
 // ── v17.10: Tarama sekmeleri ayrı, simge durumundaki bir pencerede açılır ─────────
 // Servis çalışanı yeniden başlasa da sekme kimlikleri chrome.storage.session'da
 // kalır; böylece aynı tarama için her seferinde yeni sekme açılmaz.
-function _tsOku(cb){ try{ chrome.storage.session.get(['ar_tarama_pencere','ar_tarama_sekme'],function(r){ cb((r&&r.ar_tarama_pencere)||null,(r&&r.ar_tarama_sekme)||{}); }); }catch(e){ cb(null,{}); } }
-function _tsYaz(o){ try{ chrome.storage.session.set(o); }catch(e){} }
+// v17.21: tarama penceresi/sekmeleri eklenti yenilense de unutulmasın (storage.local);
+// Chrome yeniden açılınca (onStartup) eski kimlikler silinir.
+function _tsOku(cb){ try{ chrome.storage.local.get(['ar_tarama_pencere','ar_tarama_sekme'],function(r){ cb((r&&r.ar_tarama_pencere)||null,(r&&r.ar_tarama_sekme)||{}); }); }catch(e){ cb(null,{}); } }
+function _tsYaz(o){ try{ chrome.storage.local.set(o); }catch(e){} }
+try{ chrome.runtime.onStartup.addListener(function(){ try{ chrome.storage.local.remove(['ar_tarama_pencere','ar_tarama_sekme']); }catch(e){} }); }catch(e){}
+// Sekme temizleyici: tarama penceresinde kayıtlı olmayan (unutulmuş) ilan sitesi sekmelerini kapatır
+var _TARAMA_URL = /^(about:blank|chrome:\/\/newtab|https?:\/\/([a-z0-9-]+\.)?(sahibinden\.com|arabam\.com|letgo\.com))/i;
+function sekmeTemizle(){
+  _tsOku(function(pid, harita){
+    if(!pid) return;
+    chrome.windows.get(pid,{populate:true},function(w){
+      if(chrome.runtime.lastError||!w){ _tsYaz({ar_tarama_pencere:null}); return; }
+      var tabs=w.tabs||[];
+      // Pencerede ilan sitesi dışında bir sekme varsa bu bizim pencere değildir: dokunma
+      if(tabs.some(function(t){ return !_TARAMA_URL.test(t.pendingUrl||t.url||''); })) return;
+      var tut={}; Object.keys(harita).forEach(function(k){ tut[harita[k]]=1; });
+      var kapat=tabs.filter(function(t){ return !tut[t.id]; }).map(function(t){ return t.id; });
+      if(kapat.length && kapat.length===tabs.length && !(typeof tarama!=='undefined' && tarama.aktif)){
+        chrome.windows.remove(pid,function(){ void chrome.runtime.lastError; _tsYaz({ar_tarama_pencere:null, ar_tarama_sekme:{}}); });
+        return;
+      }
+      if(kapat.length===tabs.length) kapat.shift(); // pencere kapanmasın diye birini bırak
+      if(kapat.length){ chrome.tabs.remove(kapat,function(){ void chrome.runtime.lastError; }); console.log('[ARAÇRADAR] '+kapat.length+' unutulmuş tarama sekmesi kapatıldı'); }
+    });
+  });
+}
+try{ chrome.alarms.create('sekmeTemizle',{periodInMinutes:1}); }catch(e){}
+chrome.alarms.onAlarm.addListener(function(a){ if(a && a.name==='sekmeTemizle') sekmeTemizle(); });
+setTimeout(sekmeTemizle, 5000);
 function taramaSekmesi(key, url, cb){
   url = url || 'about:blank';
   _tsOku(function(pid, harita){
