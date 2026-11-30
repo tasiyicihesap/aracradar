@@ -721,9 +721,47 @@ chrome.runtime.onStartup.addListener(function(){
   }, 3000);
 });
 // ── Otomatik Günlük Yedek ─────────────────────────────────────────────────────
+// v17.24: Günde BİR otomatik yedek — kilitli (üst üste binmez), parça parça (belleği şişirmez),
+// haftanın günü adıyla üzerine yazar (7 günlük dönen yedek). Dosya: İndirilenler\AracRadar-Yedek.
+// Bu klasör her gün kaniirfanozcan Drive'ına da kopyalanır (Windows görevi).
+var _otYedekCalisiyor=false;
 function otomatikYedekAl() {
-  // v17.23: KAPATILDI. Her alarmda 300 bin+ ilanı belleğe alıp 160 MB indiriyordu; üst üste binip
-  // belleği dolduruyordu. Yedek artık GitHub'da (otomatik) + paneldeki Yedekle düğmesi (elle).
+  if(_otYedekCalisiyor) return;
+  chrome.storage.local.get(['sonOtYedek','ar_yedek_kilit','yedekKlasor'],function(r){
+    var simdi=Date.now();
+    if(simdi-(r.sonOtYedek||0) < 24*3600*1000) return;
+    if(r.ar_yedek_kilit && simdi-r.ar_yedek_kilit < 30*60*1000) return; // başka bir deneme sürüyor
+    if(typeof tarama!=='undefined' && tarama.aktif) return;            // tarama sırasında yorma
+    if(!chrome.offscreen) return;
+    _otYedekCalisiyor=true;
+    chrome.storage.local.set({ar_yedek_kilit:simdi});
+    var klasor=r.yedekKlasor||'AracRadar-Yedek';
+    var gun=new Date().toLocaleDateString('tr-TR',{weekday:'long'}).split(' ')[0];
+    function bitir(ok,sayi){
+      _otYedekCalisiyor=false;
+      var o={ar_yedek_kilit:0}; if(ok) o.sonOtYedek=Date.now();
+      chrome.storage.local.set(o);
+      setTimeout(function(){ try{ chrome.offscreen.closeDocument(function(){ void chrome.runtime.lastError; }); }catch(e){} }, 120000);
+      if(ok) console.log('[ARAÇRADAR] Otomatik yedek alındı: '+sayi+' ilan');
+    }
+    function gonder(){
+      chrome.runtime.sendMessage({hedef:'offscreen',action:'yedekHazirla'},function(res){
+        if(chrome.runtime.lastError||!res||!res.ok){ bitir(false); return; }
+        chrome.downloads.download({url:res.url, filename:klasor+'/aracradar-oto-'+gun+'.json', saveAs:false, conflictAction:'overwrite'},function(id){
+          bitir(!chrome.runtime.lastError && !!id, res.sayi);
+        });
+      });
+    }
+    ac();
+    function ac(){
+      chrome.offscreen.createDocument({url:'offscreen.html',reasons:['BLOBS'],justification:'Otomatik yedek dosyası hazırlama'},function(){
+        if(chrome.runtime.lastError && !/single|already/i.test(chrome.runtime.lastError.message||'')){ bitir(false); return; }
+        setTimeout(gonder,300);
+      });
+    }
+  });
+}
+function _eskiOtomatikYedek_kullanilmiyor() {
   return;
   chrome.storage.local.get(['sonOtYedek', 'yedekKlasor'], function(r) {
     var simdi = Date.now();
@@ -1396,7 +1434,9 @@ function baslatTarama(ot){
   chrome.storage.local.set({tarama_aktif:true, tarama_aralik:ot.aralik||15000, tarama_ayarlar:JSON.stringify(ot)});
   taramaStorageKaydet();
   keepAliveBaslat();
-  chrome.notifications.create('bas_'+Date.now(),{type:'basic',iconUrl:chrome.runtime.getURL('icon48.png'),title:'🔍 Tarama Başladı',message:urls.length+' site'+(ot.etiket?' · '+ot.etiket:''),priority:1});
+  // v17.24: bildirim en fazla 20 dakikada bir
+  chrome.storage.local.get(['ar_bld_bas'],function(rb){ if(Date.now()-((rb&&rb.ar_bld_bas)||0) < 20*60*1000) return; chrome.storage.local.set({ar_bld_bas:Date.now()});
+  chrome.notifications.create('bas_'+Date.now(),{type:'basic',iconUrl:chrome.runtime.getURL('icon48.png'),title:'🔍 Tarama Başladı',message:urls.length+' site'+(ot.etiket?' · '+ot.etiket:''),priority:1}); });
   
   // TÜM siteler AYNI ANDA başlar — her biri kendi sırasını bekler
   // Kasma yok çünkü her site kendi aralik'ını bekliyor (aynı anda max 1-2 sekme açık)
@@ -1417,7 +1457,10 @@ function baslatTarama(ot){
           tarama.aktif=false;
           keepAliveDurdur();
           taramaStorageKaydet();
-          try{chrome.notifications.create('bit_'+Date.now(),{type:'basic',iconUrl:chrome.runtime.getURL('icon48.png'),title:'✅ Tarama Tamamlandı',message:urls.length+' site · +'+tarama.eklenen+' yeni · '+tarama.guncellenen+' güncellendi',priority:1});}catch(e){}
+          // v17.24: "0 yeni · 0 güncellendi" bildirimi gösterilmez; diğerleri en fazla 20 dakikada bir
+          if(tarama.eklenen>0 || tarama.guncellenen>0){ var _e=tarama.eklenen,_g=tarama.guncellenen;
+            chrome.storage.local.get(['ar_bld_bit'],function(rb){ if(Date.now()-((rb&&rb.ar_bld_bit)||0) < 20*60*1000) return; chrome.storage.local.set({ar_bld_bit:Date.now()});
+              try{chrome.notifications.create('bit_'+Date.now(),{type:'basic',iconUrl:chrome.runtime.getURL('icon48.png'),title:'✅ Tarama Tamamlandı',message:urls.length+' site · +'+_e+' yeni · '+_g+' güncellendi',priority:1});}catch(e){} }); }
         }
       }, siteKey);
     }, idx * 3000);
