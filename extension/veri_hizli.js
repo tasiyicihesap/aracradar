@@ -17,12 +17,30 @@
       r.onerror = function(){ cb(null); };
     }catch(x){ cb(null); }
   }
+  // v17.20: 300 bin+ ilan her yenilemede baştan okunursa bellek dolar ve Chrome çöker.
+  // Tam okuma en fazla 2 dakikada bir yapılır; arada önbellekteki liste kullanılır.
+  var onbellek = null, onbellekZaman = 0, okunuyor = false, bekleyenler = [];
+  var TAZELEME_MS = 2 * 60 * 1000;
+  function veriGetir(cb){
+    if (onbellek && Date.now() - onbellekZaman < TAZELEME_MS) { cb(onbellek); return; }
+    bekleyenler.push(cb);
+    if (okunuyor) return;
+    okunuyor = true;
+    idbHepsi(function(veri){
+      okunuyor = false;
+      if (veri !== null) { onbellek = veri; onbellekZaman = Date.now(); }
+      var l = bekleyenler; bekleyenler = [];
+      l.forEach(function(f){ f(veri !== null ? veri : onbellek); });
+    });
+  }
+  // Panelde veri değiştiren işlemlerden (silme, içe aktarma vb.) sonra bir sonraki okuma taze olsun
+  window.arVeriTazele = function(){ onbellekZaman = 0; };
   chrome.runtime.sendMessage = function(msg, a, b){
     var cb = typeof a === 'function' ? a : (typeof b === 'function' ? b : null);
     if (msg && msg.action === 'veriAl' && cb) {
       orj({action:'veriAlMeta'}, function(meta){
         void chrome.runtime.lastError;
-        idbHepsi(function(veri){
+        veriGetir(function(veri){
           if (veri === null) { orj(msg, cb); return; }
           var r = meta || {ayarlar:{}, tarama:{aktif:false}, bildirimSayisi:0, otarama:{}};
           r.veri = veri;
