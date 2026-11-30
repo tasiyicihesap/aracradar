@@ -107,13 +107,15 @@ function _tsYaz(o){ try{ chrome.storage.local.set(o); }catch(e){} }
 try{ chrome.runtime.onStartup.addListener(function(){ try{ chrome.storage.local.remove(['ar_tarama_pencere','ar_tarama_sekme']); }catch(e){} }); }catch(e){}
 // Sekme temizleyici: tarama penceresinde kayıtlı olmayan (unutulmuş) ilan sitesi sekmelerini kapatır
 var _TARAMA_URL = /^(about:blank|chrome:\/\/newtab|https?:\/\/([a-z0-9-]+\.)?(sahibinden\.com|arabam\.com|letgo\.com))/i;
-// v17.22: eski sürümlerden kalan, kaydı kaybolmuş tarama pencerelerini BİR KEZ kapat
-// (8+ sekmeli, tamamı sahibinden/arabam/letgo olan, şu anki tarama penceresi olmayan pencere)
+// v17.23: Chrome açıldıktan / eklenti güncellendikten sonraki ilk 10 dakika içinde, "Geri yükle" ile
+// geri gelen eski tarama pencerelerini (8+ sekme, tamamı sahibinden/arabam/letgo, sabitlenmemiş,
+// şu anki tarama penceresi değil) kapatır. Sonrasında kullanıcının kendi pencerelerine dokunmaz.
+try{ chrome.runtime.onStartup.addListener(function(){ chrome.storage.local.set({ar_acilis_zamani:Date.now()}); }); }catch(e){}
+try{ chrome.runtime.onInstalled.addListener(function(){ chrome.storage.local.set({ar_acilis_zamani:Date.now()}); }); }catch(e){}
 function eskiPencereleriKapat(){
-  chrome.storage.local.get(['ar_eski_pencere_v1722','ar_tarama_pencere','ar_tarama_sekme'],function(r){
-    if(r && r.ar_eski_pencere_v1722) return;
-    chrome.storage.local.set({ar_eski_pencere_v1722:Date.now()});
-    var pid=(r&&r.ar_tarama_pencere)||null, h=(r&&r.ar_tarama_sekme)||{}, tut={};
+  chrome.storage.local.get(['ar_acilis_zamani','ar_tarama_pencere','ar_tarama_sekme'],function(r){
+    if(!r || !r.ar_acilis_zamani || Date.now()-r.ar_acilis_zamani > 10*60*1000) return;
+    var pid=r.ar_tarama_pencere||null, h=r.ar_tarama_sekme||{}, tut={};
     Object.keys(h).forEach(function(k){ tut[h[k]]=1; });
     chrome.windows.getAll({populate:true, windowTypes:['normal']},function(ws){
       if(chrome.runtime.lastError||!ws) return;
@@ -121,12 +123,13 @@ function eskiPencereleriKapat(){
         var t=w.tabs||[];
         if(w.id===pid || t.length<8) return;
         if(!t.every(function(x){ return _TARAMA_URL.test(x.pendingUrl||x.url||'') && !x.pinned && !tut[x.id]; })) return;
-        console.log('[ARAÇRADAR] Eski tarama penceresi kapatıldı: '+t.length+' sekme');
+        console.log('[ARAÇRADAR] Geri yüklenen eski tarama penceresi kapatıldı: '+t.length+' sekme');
         chrome.windows.remove(w.id,function(){ void chrome.runtime.lastError; });
       });
     });
   });
 }
+try{ chrome.windows.onCreated.addListener(function(){ setTimeout(eskiPencereleriKapat, 15000); }); }catch(e){}
 setTimeout(eskiPencereleriKapat, 8000);
 function sekmeTemizle(){
   _tsOku(function(pid, harita){
@@ -148,7 +151,7 @@ function sekmeTemizle(){
   });
 }
 try{ chrome.alarms.create('sekmeTemizle',{periodInMinutes:1}); }catch(e){}
-chrome.alarms.onAlarm.addListener(function(a){ if(a && a.name==='sekmeTemizle') sekmeTemizle(); });
+chrome.alarms.onAlarm.addListener(function(a){ if(a && a.name==='sekmeTemizle'){ sekmeTemizle(); eskiPencereleriKapat(); } });
 setTimeout(sekmeTemizle, 5000);
 function taramaSekmesi(key, url, cb){
   url = url || 'about:blank';
@@ -640,8 +643,13 @@ chrome.runtime.onInstalled.addListener(function(){
   // Kurulumda GitHub'dan veri çek
   setTimeout(function(){
     ghAyarCek();
-    ghdenYukle(function(yeni) {
-      console.log('[ARAÇRADAR] Kurulum/Güncelleme: ' + yeni + ' ilan alındı');
+    // v17.23: güncellemede (kurulumda değil) son başarılı çekme 12 saatten yeniyse tekrar indirme
+    chrome.storage.local.get(['gh_son_cekme','gh_cekme_devam'],function(rc){
+      var c=rc&&rc.gh_son_cekme;
+      if(!(rc&&rc.gh_cekme_devam) && c && c.ok && Date.now()-(c.zaman||0) < 12*3600*1000) return;
+      ghdenYukle(function(yeni) {
+        console.log('[ARAÇRADAR] Kurulum/Güncelleme: ' + yeni + ' ilan alındı');
+      });
     });
   }, 3000);
 });
@@ -688,7 +696,8 @@ chrome.runtime.onStartup.addListener(function(){
   }
 
     // Günlük temizlik
-    var sonTemizlik = parseInt('0' /* chrome.storage async — başlangıçta 0 */);
+    chrome.storage.local.get(['ar_son_temizlik'],function(rt){
+    var sonTemizlik = parseInt((rt && rt.ar_son_temizlik) || '0'); // v17.23: gerçek son temizlik zamanı
     if (Date.now() - sonTemizlik > 24*3600*1000) {
       setTimeout(function(){
         dbTemizle(function(silinen){
@@ -697,16 +706,25 @@ chrome.runtime.onStartup.addListener(function(){
         });
       }, 10000);
     }
+    });
+    // v17.23: her açılışta 65 parçayı yeniden indirme — son başarılı çekmeden 12 saat geçmediyse atla
+    chrome.storage.local.get(['gh_son_cekme','gh_cekme_devam'],function(rc){
+      var c=rc&&rc.gh_son_cekme;
+      if(!(rc&&rc.gh_cekme_devam) && c && c.ok && Date.now()-(c.zaman||0) < 12*3600*1000){ console.log('[ARAÇRADAR] GitHub çekme atlandı (yakın zamanda yapıldı)'); return; }
     ghdenYukle(function(yeni){
       if(yeni>0){
         chrome.notifications.create('gh_'+Date.now(),{type:'basic',iconUrl:chrome.runtime.getURL('icon48.png'),
           title:'☁️ Buluttan Güncellendi',message:'+'+yeni+' yeni ilan buluttan alındı.',priority:1});
       }
     });
+    });
   }, 3000);
 });
 // ── Otomatik Günlük Yedek ─────────────────────────────────────────────────────
 function otomatikYedekAl() {
+  // v17.23: KAPATILDI. Her alarmda 300 bin+ ilanı belleğe alıp 160 MB indiriyordu; üst üste binip
+  // belleği dolduruyordu. Yedek artık GitHub'da (otomatik) + paneldeki Yedekle düğmesi (elle).
+  return;
   chrome.storage.local.get(['sonOtYedek', 'yedekKlasor'], function(r) {
     var simdi = Date.now();
     var gun24 = 24 * 60 * 60 * 1000;
