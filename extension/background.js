@@ -160,6 +160,8 @@ function taramaSekmesi(key, url, cb){
       function pencereyeAc(winId){
         chrome.tabs.create({windowId:winId,url:url,active:false},function(tab){
           if(chrome.runtime.lastError||!tab){ cb(null); return; }
+          // v17.25: tarama penceresi açık kalmışsa simge durumuna küçült (ekranı kaplamasın)
+          try{ chrome.windows.get(winId,function(w){ if(!chrome.runtime.lastError && w && w.state!=='minimized' && !w.focused) chrome.windows.update(winId,{state:'minimized'},function(){ void chrome.runtime.lastError; }); }); }catch(e){}
           harita[key]=tab.id; _tsYaz({ar_tarama_sekme:harita}); cb(tab);
         });
       }
@@ -727,9 +729,10 @@ chrome.runtime.onStartup.addListener(function(){
 var _otYedekCalisiyor=false;
 function otomatikYedekAl() {
   if(_otYedekCalisiyor) return;
-  chrome.storage.local.get(['sonOtYedek','ar_yedek_kilit','yedekKlasor'],function(r){
+  chrome.storage.local.get(['sonOtYedek','ar_yedek_kilit','yedekKlasor','ar_acilis_zamani'],function(r){
     var simdi=Date.now();
     if(simdi-(r.sonOtYedek||0) < 24*3600*1000) return;
+    if(r.ar_acilis_zamani && simdi-r.ar_acilis_zamani < 20*60*1000) return; // Chrome açılışında yorma: 20 dk bekle
     if(r.ar_yedek_kilit && simdi-r.ar_yedek_kilit < 30*60*1000) return; // başka bir deneme sürüyor
     if(typeof tarama!=='undefined' && tarama.aktif) return;            // tarama sırasında yorma
     if(!chrome.offscreen) return;

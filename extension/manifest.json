@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "ARAÇRADAR v17.24 — Araç Fiyat Takip",
-  "version": "17.24",
+  "name": "ARAÇRADAR v17.25 — Araç Fiyat Takip",
+  "version": "17.25",
   "description": "Sahibinden, Arabam.com, Letgo araç fiyatlarını otomatik takip eder.",
   "permissions": [
     "storage",
@@ -30,7 +30,7 @@
       "48": "icon48.png",
       "128": "icon128.png"
     },
-    "default_title": "ARAÇRADAR v17.24"
+    "default_title": "ARAÇRADAR v17.25"
   },
   "icons": {
     "16": "icon16.png",
