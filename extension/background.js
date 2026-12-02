@@ -277,7 +277,7 @@ function ghParcaBirlestir(parca, cb){
           hepsi.forEach(function(x){ var key=_gTs(x.tarih)+'|'+x.fiyat; if(!gor[key]){ gor[key]=1; bir.push(x); } });
           bir.sort(function(a,b){ return _gTs(a.tarih)-_gTs(b.tarih); });
           m.gecmis=bir.slice(-5);
-          ['ad','marka','seri','model','yil','km','yakit','vites','sehir','etiket','kasa','kaynak'].forEach(function(f){ if(!m[f] && il[f]) m[f]=il[f]; });
+          ['ad','marka','seri','model','yil','km','yakit','vites','sehir','ilce','etiket','kasa','kaynak'].forEach(function(f){ if(!m[f] && il[f]) m[f]=il[f]; });
           st.put(m);
         }
       };
@@ -440,7 +440,7 @@ function tamSync(cb, zorla) {
         id:il.id, ad:(il.ad||'').substring(0,120), url:il.url||'',
         marka:il.marka||'', seri:il.seri||'', model:il.model||'',
         yil:il.yil||0, km:il.km||'', yakit:il.yakit||'', vites:il.vites||'',
-        sehir:il.sehir||'', etiket:il.etiket||'', kaynak:il.kaynak||'',
+        sehir:il.sehir||'', ilce:il.ilce||'', etiket:il.etiket||'', kaynak:il.kaynak||'',
         kasa:il.kasa||'', fiyat:sonFiyat, gecmis:temiz,
         guncelleme:il.guncelleme||''
       };
@@ -578,9 +578,12 @@ function dbEkle(ilanlar,etiket,cb){
             guncellenen++;
           }
           if(etiket&&!m.etiket)m.etiket=etiket;
+          // v17.26: eski kayıtlarda boş kalan konumu doldur
+          if(!m.sehir&&ilan.sehir)m.sehir=String(ilan.sehir).substring(0,40);
+          if(!m.ilce&&ilan.ilce)m.ilce=String(ilan.ilce).substring(0,40);
           st.put(m);
         }else{
-          st.put({id:Date.now()+'_'+Math.random().toString(36).substr(2,6),url:ilan.url,ad:(ilan.ad||'').substring(0,120),marka:ilan.marka||'',seri:ilan.seri||'',model:ilan.model||'',yil:ilan.yil||0,km:String(ilan.km||'').substring(0,20),etiket:(etiket||ilan.etiket||'').substring(0,50),kaynak:ilan.kaynak||'sahibinden',gecmis:[{fiyat:ilan.fiyat,tarih:Date.now()}],ilkEkleme:Date.now()});
+          st.put({id:Date.now()+'_'+Math.random().toString(36).substr(2,6),url:ilan.url,ad:(ilan.ad||'').substring(0,120),marka:ilan.marka||'',seri:ilan.seri||'',model:ilan.model||'',yil:ilan.yil||0,km:String(ilan.km||'').substring(0,20),sehir:String(ilan.sehir||'').substring(0,40),ilce:String(ilan.ilce||'').substring(0,40),yakit:ilan.yakit||'',vites:ilan.vites||'',etiket:(etiket||ilan.etiket||'').substring(0,50),kaynak:ilan.kaynak||'sahibinden',gecmis:[{fiyat:ilan.fiyat,tarih:Date.now()}],ilkEkleme:Date.now()});
           yeni++;
         }
         kalan--;

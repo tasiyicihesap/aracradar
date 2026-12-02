@@ -190,9 +190,13 @@ function ilanTopla_sahibinden() {
         // Şehir: Önce Sahibinden class'ından, sonra TD'den
     var sehir = '';
     // Yöntem 1: Sahibinden class tabanlı (en güvenilir)
+    var ilce = '';
     var sehirEl = tr.querySelector('.searchResultsLocationValue, [class*="location"], [class*="Location"]');
     if (sehirEl) {
-      sehir = sehirEl.textContent.trim().split('/')[0].trim();
+      // v17.26: il ve ilçe <br> ile ayrı satırda gelir — innerText satırlarına böl
+      var lokParca = (sehirEl.innerText || sehirEl.textContent || '').split(/\n|\//).map(function(x){ return x.trim(); }).filter(Boolean);
+      sehir = lokParca[0] || '';
+      ilce = lokParca[1] || '';
     }
     // Yöntem 2: TD'lerden tara
     if (!sehir) {
@@ -211,7 +215,7 @@ function ilanTopla_sahibinden() {
       ad: ad.substring(0, 200),
       marka: marka, seri: seri, model: model,
       yil: yil, km: kmText,
-      sehir: sehir,
+      sehir: sehir, ilce: ilce,
       kaynak: 'sahibinden'
     });
   }
@@ -279,12 +283,27 @@ function ilanTopla_arabam() {
     if (tumFiyatlar.length) fiyat = Math.max.apply(null, tumFiyatlar);
     if (!fiyat || fiyat < 50000) return;
 
+    // v17.26: Konum — son TD içinde <a><span>İl</span><span>İlçe</span></a>
+    var sehir = '', ilce = '';
+    for (var lt = tdler.length-1; lt >= 6; lt--) {
+      var lokSpan = tdler[lt].querySelectorAll('a > span');
+      if (lokSpan.length >= 1) {
+        var s0 = lokSpan[0].textContent.trim();
+        if (s0 && s0.length <= 30 && !/\d/.test(s0)) {
+          sehir = s0;
+          ilce = lokSpan[1] ? lokSpan[1].textContent.trim() : '';
+          break;
+        }
+      }
+    }
+
     if (ilanlar.some(function(x){ return x.url===url; })) return;
     ilanlar.push({
       url: url, fiyat: fiyat,
       ad: ad.substring(0,200),
       marka: marka, seri: seri, model: model,
       yil: yil, km: kmText,
+      sehir: sehir, ilce: ilce,
       kaynak: 'arabam'
     });
   });
