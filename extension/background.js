@@ -277,7 +277,7 @@ function ghParcaBirlestir(parca, cb){
           hepsi.forEach(function(x){ var key=_gTs(x.tarih)+'|'+x.fiyat; if(!gor[key]){ gor[key]=1; bir.push(x); } });
           bir.sort(function(a,b){ return _gTs(a.tarih)-_gTs(b.tarih); });
           m.gecmis=bir.slice(-5);
-          ['ad','marka','seri','model','yil','km','yakit','vites','sehir','etiket','kasa','kaynak'].forEach(function(f){ if(!m[f] && il[f]) m[f]=il[f]; });
+          ['ad','marka','seri','model','yil','km','yakit','vites','sehir','ilce','etiket','kasa','kaynak'].forEach(function(f){ if(!m[f] && il[f]) m[f]=il[f]; });
           st.put(m);
         }
       };
@@ -440,7 +440,7 @@ function tamSync(cb, zorla) {
         id:il.id, ad:(il.ad||'').substring(0,120), url:il.url||'',
         marka:il.marka||'', seri:il.seri||'', model:il.model||'',
         yil:il.yil||0, km:il.km||'', yakit:il.yakit||'', vites:il.vites||'',
-        sehir:il.sehir||'', etiket:il.etiket||'', kaynak:il.kaynak||'',
+        sehir:il.sehir||'', ilce:il.ilce||'', etiket:il.etiket||'', kaynak:il.kaynak||'',
         kasa:il.kasa||'', fiyat:sonFiyat, gecmis:temiz,
         guncelleme:il.guncelleme||''
       };
@@ -578,9 +578,12 @@ function dbEkle(ilanlar,etiket,cb){
             guncellenen++;
           }
           if(etiket&&!m.etiket)m.etiket=etiket;
+          // v17.26: eski kayıtlarda boş kalan konumu doldur
+          if(!m.sehir&&ilan.sehir)m.sehir=String(ilan.sehir).substring(0,40);
+          if(!m.ilce&&ilan.ilce)m.ilce=String(ilan.ilce).substring(0,40);
           st.put(m);
         }else{
-          st.put({id:Date.now()+'_'+Math.random().toString(36).substr(2,6),url:ilan.url,ad:(ilan.ad||'').substring(0,120),marka:ilan.marka||'',seri:ilan.seri||'',model:ilan.model||'',yil:ilan.yil||0,km:String(ilan.km||'').substring(0,20),etiket:(etiket||ilan.etiket||'').substring(0,50),kaynak:ilan.kaynak||'sahibinden',gecmis:[{fiyat:ilan.fiyat,tarih:Date.now()}],ilkEkleme:Date.now()});
+          st.put({id:Date.now()+'_'+Math.random().toString(36).substr(2,6),url:ilan.url,ad:(ilan.ad||'').substring(0,120),marka:ilan.marka||'',seri:ilan.seri||'',model:ilan.model||'',yil:ilan.yil||0,km:String(ilan.km||'').substring(0,20),sehir:String(ilan.sehir||'').substring(0,40),ilce:String(ilan.ilce||'').substring(0,40),yakit:ilan.yakit||'',vites:ilan.vites||'',etiket:(etiket||ilan.etiket||'').substring(0,50),kaynak:ilan.kaynak||'sahibinden',gecmis:[{fiyat:ilan.fiyat,tarih:Date.now()}],ilkEkleme:Date.now()});
           yeni++;
         }
         kalan--;
@@ -729,12 +732,15 @@ chrome.runtime.onStartup.addListener(function(){
 var _otYedekCalisiyor=false;
 function otomatikYedekAl() {
   if(_otYedekCalisiyor) return;
-  chrome.storage.local.get(['sonOtYedek','ar_yedek_kilit','yedekKlasor','ar_acilis_zamani'],function(r){
+  chrome.storage.local.get(['sonOtYedek','ar_yedek_kilit','yedekKlasor','ar_acilis_zamani','ar_yedek_hata'],function(r){
     var simdi=Date.now();
-    if(simdi-(r.sonOtYedek||0) < 24*3600*1000) return;
+    var gecen=simdi-(r.sonOtYedek||0);
+    if(gecen < 24*3600*1000) return;
     if(r.ar_acilis_zamani && simdi-r.ar_acilis_zamani < 20*60*1000) return; // Chrome açılışında yorma: 20 dk bekle
     if(r.ar_yedek_kilit && simdi-r.ar_yedek_kilit < 30*60*1000) return; // başka bir deneme sürüyor
-    if(typeof tarama!=='undefined' && tarama.aktif) return;            // tarama sırasında yorma
+    if(r.ar_yedek_hata && simdi-r.ar_yedek_hata < 2*3600*1000) return;  // v17.27: hata olduysa 2 saat bekle (her dakika denemesin)
+    // v17.27: sürekli tarama açıkken yedek hiç alınamıyordu. Tarama varken en fazla 36 saat beklenir, sonra yine alınır.
+    if(typeof tarama!=='undefined' && tarama.aktif && gecen < 36*3600*1000) return;
     if(!chrome.offscreen) return;
     _otYedekCalisiyor=true;
     chrome.storage.local.set({ar_yedek_kilit:simdi});
@@ -742,7 +748,8 @@ function otomatikYedekAl() {
     var gun=new Date().toLocaleDateString('tr-TR',{weekday:'long'}).split(' ')[0];
     function bitir(ok,sayi){
       _otYedekCalisiyor=false;
-      var o={ar_yedek_kilit:0}; if(ok) o.sonOtYedek=Date.now();
+      var o={ar_yedek_kilit:0, ar_yedek_durum:JSON.stringify({zaman:Date.now(),ok:!!ok,sayi:sayi||0,gun:gun})};
+      if(ok){ o.sonOtYedek=Date.now(); o.ar_yedek_hata=0; } else { o.ar_yedek_hata=Date.now(); }
       chrome.storage.local.set(o);
       setTimeout(function(){ try{ chrome.offscreen.closeDocument(function(){ void chrome.runtime.lastError; }); }catch(e){} }, 120000);
       if(ok) console.log('[ARAÇRADAR] Otomatik yedek alındı: '+sayi+' ilan');
