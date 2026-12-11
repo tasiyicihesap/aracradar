@@ -753,8 +753,8 @@ function taramaSayacGuncelle() {
 
   if (siteData.bitti) {
     if (tupEl) tupEl.classList.remove('aktif');
-    if (durumEl) { durumEl.className='tup-durum-badge bitti'; durumEl.textContent='✓ Bitti'; }
-    if (durumTxt) durumTxt.textContent = eklenen+' yeni eklendi';
+    if (durumEl) { durumEl.className='tup-durum-badge bitti'; durumEl.textContent = siteData.yeniden ? (siteData.ilanYok ? '⚠ İlan gelmiyor' : '⏳ Bekliyor') : '✓ Bitti'; }
+    if (durumTxt) durumTxt.textContent = siteData.yeniden ? ('Yeniden başlayacak: '+new Date(siteData.yeniden).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'})) : (eklenen+' yeni eklendi');
   } else if (siteData.sayfa > 0 || siteData.eklenen > 0) {
     if (tupEl) tupEl.classList.add('aktif');
     if (durumEl) { durumEl.className='tup-durum-badge aktif'; durumEl.textContent='⚡ Aktif'; }
@@ -5439,6 +5439,8 @@ document.addEventListener('DOMContentLoaded', function() {
             eklenen: (mevcut.eklenen||0) + (sd.eklenen||0),
             guncellenen: (mevcut.guncellenen||0) + (sd.guncellenen||0),
             bitti: mevcut.bitti && sd.bitti,
+            yeniden: Math.max(mevcut.yeniden||0, sd.yeniden||0),
+            ilanYok: !!(mevcut.ilanYok && sd.ilanYok),
             aralik: mevcut.aralik || sd.aralik,
             url: mevcut.url || sd.url
           };
@@ -5470,8 +5472,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         if (sd.bitti) {
           if (tupEl) tupEl.classList.remove('aktif');
-          if (durumEl) { durumEl.className='tup-durum-badge bitti'; durumEl.textContent='✓ Bitti'; }
-          if (durumTxt) durumTxt.textContent = (sd.eklenen||0)+' yeni eklendi';
+          if (durumEl) { durumEl.className='tup-durum-badge bitti'; durumEl.textContent = sd.yeniden ? (sd.ilanYok ? '⚠ İlan gelmiyor' : '⏳ Bekliyor') : '✓ Bitti'; }
+          if (durumTxt) durumTxt.textContent = sd.yeniden ? ('Yeniden başlayacak: '+new Date(sd.yeniden).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'})) : ((sd.eklenen||0)+' yeni eklendi');
         } else if ((sd.eklenen||0) > 0 || (sd.sayfa||0) > 0) {
           if (tupEl) tupEl.classList.add('aktif');
           if (durumEl) { durumEl.className='tup-durum-badge aktif'; durumEl.textContent='⚡ Aktif'; }

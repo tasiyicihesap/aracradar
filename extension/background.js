@@ -9,6 +9,13 @@ function humanBekle(ms, cb) {
   setTimeout(cb, Math.max(1000, gercekMs));
 }
 
+// v17.28: sahibinden için bekleme — hiçbir zaman 4 dakikanın altına inmez
+var SB_MIN_ARALIK = 240000;
+function sbBekle(ms, cb) {
+  var m = Math.max(ms||0, SB_MIN_ARALIK);
+  setTimeout(cb, m + Math.random() * m * 0.3);
+}
+
 function randomUA() {
   var uaList = [
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -1004,6 +1011,7 @@ function letgoButonBasDongu(tabId, etiket, tamamCb, kontrol, _siteKey) {
 function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride){
   var site=siteAlgila(baseUrl);
   var siteKey=siteKeyOverride||site;
+  if(site==='sahibinden') aralik=Math.max(aralik||0,SB_MIN_ARALIK); // v17.28: sahibinden en az 4 dk
 
   // LETGO: tek sekme, tüm butonları tıkla
   if(site==='letgo'){
@@ -1100,6 +1108,7 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
     var url=sayfaUrl(baseUrl,sayfa,site);
     if(url===null){bitis('Tamamlandı');return;}
     var guncelAralik=(tarama.siteSayac[siteKey]&&tarama.siteSayac[siteKey].aralik)||aralik;
+    if(site==='sahibinden'&&guncelAralik<SB_MIN_ARALIK) guncelAralik=SB_MIN_ARALIK; // v17.28
 
     // LETGO — tek kalıcı sekme (URL güncelle, kapatma/açma yok)
     if(site==='letgo'){
@@ -1147,13 +1156,13 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
         if(!tarama.aktif){bitis('Durduruldu');try{chrome.tabs.remove(tabId);}catch(e){}return;}
         // Sekmeyi hedef URL'ye yönlendir
         chrome.tabs.update(tabId,{url:url},function(){
-          if(chrome.runtime.lastError){toplamHata++;humanBekle(guncelAralik,sonraki);return;}
+          if(chrome.runtime.lastError){toplamHata++;sbBekle(guncelAralik,sonraki);return;}
           var deneme=0,tamam=false;
           function oku(){
             if(tamam)return;
-            if(deneme++>45){tamam=true;bosCount++;if(bosCount>=10){try{chrome.tabs.remove(tabId);}catch(e){}bitis('ListeBitti');return;}sayfa++;taramaStorageKaydet();humanBekle(guncelAralik,sonraki);return;}
+            if(deneme++>45){tamam=true;bosCount++;if(bosCount>=10){try{chrome.tabs.remove(tabId);}catch(e){}bitis('ListeBitti');return;}sayfa++;taramaStorageKaydet();sbBekle(guncelAralik,sonraki);return;}
             chrome.tabs.get(tabId,function(t){
-              if(chrome.runtime.lastError||!t){tamam=true;try{chrome.tabs.remove(tabId);}catch(e){}humanBekle(guncelAralik,sonraki);return;}
+              if(chrome.runtime.lastError||!t){tamam=true;try{chrome.tabs.remove(tabId);}catch(e){}sbBekle(guncelAralik,sonraki);return;}
               if(t.status!=='complete'){setTimeout(oku,1000);return;}
               try{chrome.scripting.executeScript({target:{tabId:tabId},files:['content.js']},function(){
                 setTimeout(function(){
@@ -1163,9 +1172,9 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
                     if(chrome.runtime.lastError){setTimeout(oku,1000);return;}
                     tamam=true;
                     var ilanlar=resp&&resp.ilanlar?resp.ilanlar:[];
-                    if(!ilanlar.length){bosCount++;if(bosCount>=10){try{chrome.tabs.remove(tabId);}catch(e){}bitis('ListeBitti');}else{sayfa++;taramaStorageKaydet();humanBekle(guncelAralik,function(){_sbSayfaTara(tabId);});}return;}
+                    if(!ilanlar.length){bosCount++;if(bosCount>=10){try{chrome.tabs.remove(tabId);}catch(e){}bitis('ListeBitti');}else{sayfa++;taramaStorageKaydet();sbBekle(guncelAralik,function(){_sbSayfaTara(tabId);});}return;}
                     bosCount=0;
-                    dbEkle(ilanlar,etiket,function(){tarama.siteSayac[siteKey].sayfa=sayfa;sayfa++;taramaStorageKaydet();firebaseSync();humanBekle(guncelAralik,function(){_sbSayfaTara(tabId);});});
+                    dbEkle(ilanlar,etiket,function(){tarama.siteSayac[siteKey].sayfa=sayfa;sayfa++;taramaStorageKaydet();firebaseSync();sbBekle(guncelAralik,function(){_sbSayfaTara(tabId);});});
                   });
                 },2000);
               });}catch(e){setTimeout(oku,1000);}
@@ -1176,7 +1185,7 @@ function siteTara(baseUrl,etiket,maxSayfa,aralik,maxIlan,tamamCb,siteKeyOverride
       }
       // Mevcut açık SHB sekmesi varsa kullan, yoksa yeni aç
       taramaSekmesi(_sbTabKey,'about:blank',function(tab){
-        if(!tab){humanBekle(guncelAralik,sonraki);return;}
+        if(!tab){sbBekle(guncelAralik,sonraki);return;}
         self[_sbTabKey]=tab.id;
         setTimeout(function(){_sbSayfaTara(tab.id);},1000);
       });
@@ -1452,6 +1461,7 @@ function baslatTarama(ot){
   // Kasma yok çünkü her site kendi aralik'ını bekliyor (aynı anda max 1-2 sekme açık)
   tarama.urlListesi = urls.map(function(s,i){return {url:s.url||'',idx:i};});
   var biten = 0;
+  tarama._turNo=(tarama._turNo||0)+1; var _turNo=tarama._turNo; // v17.28
   // Site sayacını takip et — aynı site 2. kez gelirse _2 suffix ekle
   var _siteKeyIdx = {};
   urls.forEach(function(s, idx){
@@ -1461,7 +1471,36 @@ function baslatTarama(ot){
     var siteKey = _siteName + (_siteKeyIdx[_siteName] > 1 ? '_'+_siteKeyIdx[_siteName] : '');
     setTimeout(function(){
       if(!tarama.aktif)return;
+      // v17.28: surekli tarama — bir site bitince (liste sonu / ilan gelmedi) kapanmaz; bekleyip bastan baslar
+      var _oncekiSayac=null;
+      function _siteBaslat(){
       siteTara(s.url,s.etiket||ot.etiket||'',s.sayfa||9999,s.aralik||ot.aralik||15000,s.maxIlan||0,function(){
+        if(tarama.aktif && tarama._turNo===_turNo){
+          var _sc=tarama.siteSayac[siteKey]||{};
+          var _bos=!(_sc.sayfa>0)&&!(_sc.eklenen>0)&&!(_sc.guncellenen>0);
+          var _ar=s.aralik||ot.aralik||15000;
+          var _bekle=_bos?Math.max(_ar,15*60*1000):Math.max(_ar,60*1000);
+          _sc.bitti=true;_sc.yeniden=Date.now()+_bekle;_sc.ilanYok=_bos;
+          _oncekiSayac={eklenen:_sc.eklenen||0,guncellenen:_sc.guncellenen||0,tur:(_sc.tur||1)};
+          taramaStorageKaydet();
+          console.log('[ARAÇRADAR] '+siteKey+' bitti'+(_bos?' (ilan gelmedi)':'')+', '+Math.round(_bekle/60000)+' dk sonra yeniden başlayacak');
+          setTimeout(function(){
+            if(tarama._turNo!==_turNo) return;           // başka bir tur başlamış: bu eski döngü sessizce biter
+            if(!tarama.aktif){ _sonBitis(); return; }      // durdurulmuş
+            _siteBaslat();
+          }, _bekle);
+          return;
+        }
+        if(tarama._turNo!==_turNo) return;
+        _sonBitis();
+      }, siteKey);
+        if(_oncekiSayac && tarama.siteSayac[siteKey]){
+          tarama.siteSayac[siteKey].eklenen=_oncekiSayac.eklenen;
+          tarama.siteSayac[siteKey].guncellenen=_oncekiSayac.guncellenen;
+          tarama.siteSayac[siteKey].tur=_oncekiSayac.tur+1;
+        }
+      }
+      function _sonBitis(){
         biten++;
         if(biten>=urls.length){
           tarama.aktif=false;
@@ -1472,7 +1511,8 @@ function baslatTarama(ot){
             chrome.storage.local.get(['ar_bld_bit'],function(rb){ if(Date.now()-((rb&&rb.ar_bld_bit)||0) < 20*60*1000) return; chrome.storage.local.set({ar_bld_bit:Date.now()});
               try{chrome.notifications.create('bit_'+Date.now(),{type:'basic',iconUrl:chrome.runtime.getURL('icon48.png'),title:'✅ Tarama Tamamlandı',message:urls.length+' site · +'+_e+' yeni · '+_g+' güncellendi',priority:1});}catch(e){} }); }
         }
-      }, siteKey);
+      }
+      _siteBaslat();
     }, idx * 3000);
   });
 }
@@ -1683,6 +1723,7 @@ function _aktifKontrolSil(veri, silincek_urls, sendResponse) {
     });
     return true;
   }
+if(msg.action==='surumAl'){ sendResponse({surum:chrome.runtime.getManifest().version}); return true; }
 if(msg.action==='durumAl'){
     var sc = tarama.siteSayac || {};
     sendResponse({
