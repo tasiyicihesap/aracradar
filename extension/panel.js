@@ -3067,11 +3067,36 @@ function hizliListeRenderWith(linkler) {
   });
 }
 
+// v17.29: tek liste kuralı — sayfa arası en az 4 dk (240 sn); aynı adres iki kez varsa biri kalır (kısa aralıklı olan)
+function hizliTemizle(linkler) {
+  var gorulen = {}, sonuc = [], degisti = false;
+  (linkler || []).forEach(function(l) {
+    if (!l) { degisti = true; return; }
+    var ar = parseInt(l.aralik) || 240;
+    if (ar < 240) ar = 240;
+    if (ar !== l.aralik) { l.aralik = ar; degisti = true; }
+    var u = (l.url || '').trim();
+    if (u && gorulen[u] !== undefined) {
+      var onceki = sonuc[gorulen[u]];
+      if (ar < onceki.aralik) onceki.aralik = ar;
+      if (l.aktif !== false) onceki.aktif = true;
+      degisti = true;
+      return;
+    }
+    if (u) gorulen[u] = sonuc.length;
+    sonuc.push(l);
+  });
+  return { linkler: sonuc, degisti: degisti };
+}
+
 function hizliListeRender() {
   var el = document.getElementById('hizli-link-listesi');
   if (!el) return;
   // Önce async yükle (chrome.storage), sonra render et
   hizliLinkleriYukleAsync(function(linkler) {
+    var _tm = hizliTemizle(linkler);
+    linkler = _tm.linkler;
+    if (_tm.degisti) hizliLinkleriKaydet(linkler);
     // localStorage cache'i güncelle
     try { localStorage.setItem(HIZLI_LINK_KEY, JSON.stringify(linkler)); } catch(e) {}
     el.innerHTML = '';
@@ -3096,7 +3121,7 @@ function _hizliSatirEkle(el, link, idx) {
       + '<div style="display:flex;gap:6px;align-items:center">'
       + '<input type="text" class="hl-etiket" data-idx="'+idx+'" value="'+(link.etiket||'')+'" style="width:90px;font-size:11px;padding:4px 8px;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--txt);font-family:inherit" placeholder="Etiket">'
       + '<select class="hl-aralik" data-idx="'+idx+'" style="font-size:11px;padding:4px 8px;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--txt);font-family:inherit;cursor:pointer">'
-      + [2,3,4,5,6,8,10,12,15,20,30].map(function(dk){
+      + [4,5,6,8,10,12,15,20,30].map(function(dk){
           return '<option value="'+dk*60+'"'+(aralikDk==dk?' selected':'')+'>'+(dk)+' dk</option>';
         }).join('')
       + '</select>'

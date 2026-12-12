@@ -19,8 +19,9 @@
 .pr-btn{padding:3px 10px;font-size:11px;background:rgba(24,95,165,0.12);border:1px solid rgba(24,95,165,0.3);border-radius:6px;color:var(--blu);cursor:pointer;white-space:nowrap;font-family:inherit}
 .pr-btn:hover{background:rgba(24,95,165,0.25)}
 .pr-kutu{background:var(--yuz);border:1px solid var(--brd2);border-radius:8px;padding:12px 14px;margin:6px 0 4px;font-size:12px}
+#p-btn-ot-kaydet,#p-btn-ot-sil{display:none!important}
 </style>
-<title>ARAÇRADAR v17.28 — Araç Fiyat Takip</title>
+<title>ARAÇRADAR v17.29 — Araç Fiyat Takip</title>
 <style>
 :root{--bg:#0d1117;--yuz:#161b22;--brd:rgba(255,255,255,0.08);--brd2:rgba(255,255,255,0.15);--txt:#e8e8e8;--mut:#8a8f9a;--hin:#555;--blu:#1f6feb;--blul:rgba(24,95,165,0.25);--blud:#58a6ff;--grn:#3B6D11;--grnl:rgba(59,109,17,0.25);--red:#A32D2D;--redl:rgba(163,45,45,0.25);}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -725,6 +726,9 @@ button.kirmizi:hover{background:var(--redl)}
           </div>
           <div id="p-otarama-durum" style="display:none;background:var(--grnl);color:var(--grn);border-radius:6px;padding:7px 10px;font-size:12px;margin-bottom:10px"></div>
 
+          <!-- v17.29: linkler tek listede (sağdaki liste). Eski sol link alanı gizli tutulur, kod bozulmasın diye silinmedi. -->
+          <div style="font-size:12px;color:var(--mut);background:var(--bg);border:1px dashed var(--brd);border-radius:7px;padding:9px 11px;margin-bottom:10px">🔗 Tarama linkleri artık tek yerde: sağdaki <b>Hazır Tarama Linkleri</b> listesi. Linki orada düzenle, <b>Yükle ve Tara</b> ile başlat. Sayfa arası en az 4 dakikadır.</div>
+          <div id="ot-eski-link-alani" style="display:none">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
             <div style="font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em">Site URL'leri</div>
             <button id="p-ot-site-ekle" style="padding:3px 9px;background:var(--blu);color:#fff;border:none;border-radius:5px;font-size:11px;cursor:pointer">+ Site Ekle</button>
@@ -906,6 +910,7 @@ button.kirmizi:hover{background:var(--redl)}
               <option value="360">6 saatte bir</option>
             </select>
           </div>
+          </div><!-- /ot-eski-link-alani -->
           <div style="display:flex;gap:6px;margin-bottom:8px">
             <button class="mavi" id="p-btn-ot-kaydet" style="flex:1">💾 Kaydet & Hemen Tara</button>
             <button class="kirmizi" id="p-btn-ot-dur" style="display:none;flex:1">■ Durdur</button>
